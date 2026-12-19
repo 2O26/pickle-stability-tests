@@ -6,6 +6,9 @@ import struct
 import types
 import unittest
 import hashes
+import os
+import subprocess
+import sys
 
 # T1: the same input always gives the same hash
 class T1_same_hash_twice(unittest.TestCase):
@@ -101,6 +104,63 @@ class T6_equal_but_different_pickle(unittest.TestCase):
         x_first = types.SimpleNamespace(x=1, y=2)            # x is set first
         y_first = types.SimpleNamespace(y=2, x=1)            # y is set first
         self.check(x_first, y_first)
+
+
+# T7: set serialization can differ between processes
+class T7_set_hash_randomization(unittest.TestCase):
+
+    def test_set_hash_changes_with_hash_seed(self):
+        code = (
+            "import hashlib, pickle\n"
+            'value = {"apple", "banana", "cherry", "date", '
+            '"elderberry", "fig", "grape", "honeydew"}\n'
+            f"data = pickle.dumps(value, protocol={hashes.PROTOCOL})\n"
+            "print(hashlib.sha256(data).hexdigest())\n"
+        )
+
+        def hash_for_seed(seed):
+            env = os.environ.copy()
+            env["PYTHONHASHSEED"] = str(seed)
+
+            result = subprocess.run(
+                [sys.executable, "-c", code],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True
+            )
+            return result.stdout.strip()
+
+        first_hash = hash_for_seed(1)
+        second_hash = hash_for_seed(2)
+
+        self.assertNotEqual(
+            first_hash,
+            second_hash,
+            "Set serialization did not change with different hash seeds"
+        )
+
+
+# T8: shared references survive a round trip
+class T8_shared_references(unittest.TestCase):
+
+    def test_shared_reference_preserved(self):
+        shared = [1, 2, 3]
+
+        original = (shared, shared)
+
+        data = pickle.dumps(original, hashes.PROTOCOL)
+        back = pickle.loads(data)
+
+        self.assertEqual(back[0], [1, 2, 3])
+        self.assertEqual(back[1], [1, 2, 3])
+
+        self.assertIs(
+            back[0],
+            back[1],
+            "The shared reference was not preserved"
+        )
+
 
 if __name__ == "__main__":                                   # only when run as a file
     unittest.main()                                          # run all the tests
